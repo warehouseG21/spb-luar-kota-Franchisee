@@ -1230,6 +1230,7 @@
                 const isDraft = p.status === 'Draft';
                 const isProses = p.status === 'Proses';
                 const isSelesai = p.status === 'Selesai';
+                const isAdmin = currentUser && currentUser.role === 'Super Admin';
 
                 let statusBadge = `<span class="px-2.5 py-1 text-[10px] font-bold rounded-full bg-amber-100 text-amber-700 whitespace-nowrap">Draft</span>`;
                 if (isProses) statusBadge = `<span class="px-2.5 py-1 text-[10px] font-bold rounded-full bg-blue-100 text-blue-700 whitespace-nowrap"><i class="fa-solid fa-clock text-[9px] mr-1"></i> Proses</span>`;
@@ -1256,7 +1257,10 @@
                                 <button onclick="finishPesananTanpaSusulan('${p.id}')" class="p-1.5 bg-emerald-50 text-emerald-600 hover:bg-emerald-100 rounded-lg transition cursor-pointer" title="Finish & Kunci SPB (Tanpa Susulan)"><i class="fa-solid fa-check-double"></i></button>
                                 <button onclick="hapusPesanan('${p.id}')" class="p-1.5 bg-rose-50 text-rose-600 hover:bg-rose-100 rounded-lg transition cursor-pointer" title="Hapus"><i class="fa-solid fa-trash-can"></i></button>
                             ` : `
-                                <button onclick="bukaModalEdit('${p.id}')" class="p-1.5 bg-slate-100 text-slate-600 hover:bg-slate-200 rounded-lg transition cursor-pointer" title="Lihat Detail Terkunci"><i class="fa-solid fa-eye"></i></button>
+                                <button onclick="bukaModalEdit('${p.id}')" class="p-1.5 bg-slate-100 text-slate-600 hover:bg-slate-200 rounded-lg transition cursor-pointer" title="Lihat Detail"><i class="fa-solid fa-eye"></i></button>
+                                ${isAdmin ? `
+                                    <button onclick="bukaModalEdit('${p.id}', true)" class="p-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 rounded-lg transition cursor-pointer" title="Edit Pesanan (Khusus Admin)"><i class="fa-solid fa-pen-to-square"></i></button>
+                                ` : ''}
                                 <button onclick="cetakPDFPesanan('${p.id}')" class="p-1.5 bg-purple-50 text-purple-600 hover:bg-purple-100 rounded-lg transition cursor-pointer" title="Cetak / Pratinjau PDF"><i class="fa-solid fa-file-pdf"></i></button>
                             `}
                         </td>
@@ -1280,6 +1284,8 @@
                 tbody.innerHTML = `<tr><td colspan="6" class="p-6 text-center text-slate-400">Tidak ada data riwayat pemesanan.</td></tr>`;
                 return;
             }
+
+            const isAdmin = currentUser && currentUser.role === 'Super Admin';
 
             tbody.innerHTML = riwayatList.map(p => {
                 const isSelesai = p.status === 'Selesai';
@@ -1313,6 +1319,9 @@
                                 <button onclick="finishPesananTanpaSusulan('${p.id}')" class="p-1.5 bg-emerald-50 text-emerald-600 hover:bg-emerald-100 rounded-lg transition cursor-pointer" title="Finish & Kunci Pesanan"><i class="fa-solid fa-check-double"></i></button>
                             ` : `
                                 <button onclick="bukaModalEdit('${p.id}')" class="p-1.5 bg-slate-100 text-slate-600 hover:bg-slate-200 rounded-lg transition cursor-pointer" title="Lihat Detail Terkunci"><i class="fa-solid fa-eye"></i></button>
+                                ${isAdmin ? `
+                                    <button onclick="bukaModalEdit('${p.id}', true)" class="p-1.5 bg-blue-50 text-blue-600 hover:bg-blue-100 rounded-lg transition cursor-pointer" title="Edit Pesanan Terkunci (Khusus Admin)"><i class="fa-solid fa-pen-to-square"></i></button>
+                                ` : ''}
                                 ${hasUnfulfilled ? `
                                     <button onclick="pulihkanDraftSusulan('${p.id}')" class="p-1.5 bg-amber-100 text-amber-700 hover:bg-amber-200 rounded-lg transition cursor-pointer" title="Buat / Pulihkan Draft Susulan untuk Barang Kurang Kirim"><i class="fa-solid fa-rotate-left"></i></button>
                                 ` : ''}
@@ -1324,11 +1333,16 @@
             }).join('');
         }
 
-        function bukaModalEdit(id) {
+        let isForceAdminEditMode = false;
+
+        function bukaModalEdit(id, forceAdminEdit = false) {
             const p = dataPesanan.find(x => x.id === id);
             if (!p) return;
 
-            const isLocked = p.status === 'Selesai';
+            const isAdmin = currentUser && currentUser.role === 'Super Admin';
+            isForceAdminEditMode = forceAdminEdit && isAdmin;
+
+            const isLocked = p.status === 'Selesai' && !isForceAdminEditMode;
 
             document.getElementById('edit-id-pesanan').value = p.id;
             
@@ -1356,6 +1370,8 @@
             if (titleEl) {
                 if (isLocked) {
                     titleEl.innerHTML = `<i class="fa-solid fa-lock text-emerald-600 mr-2"></i> Detail Pesanan #${p.id} <span class="ml-2 px-2 py-0.5 text-xs bg-emerald-100 text-emerald-800 rounded-full font-bold">Terkunci (Selesai)</span>`;
+                } else if (isForceAdminEditMode && p.status === 'Selesai') {
+                    titleEl.innerHTML = `<i class="fa-solid fa-pen-to-square text-blue-600 mr-2"></i> Edit Pesanan Terkunci #${p.id} <span class="ml-2 px-2 py-0.5 text-xs bg-blue-100 text-blue-800 rounded-full font-bold">Mode Edit Admin</span>`;
                 } else {
                     titleEl.innerHTML = `<i class="fa-solid fa-pen-to-square text-blue-600 mr-2"></i> Edit & Selesaikan Pesanan #${p.id}`;
                 }
@@ -1407,7 +1423,7 @@
                 const currentOrder = dataPesanan.find(x => x.id === editId);
                 if (currentOrder) {
                     if (isDraft === null) isDraft = currentOrder.status === 'Draft';
-                    if (isLocked === null) isLocked = currentOrder.status === 'Selesai';
+                    if (isLocked === null) isLocked = currentOrder.status === 'Selesai' && !isForceAdminEditMode;
                 } else {
                     if (isDraft === null) isDraft = false;
                     if (isLocked === null) isLocked = false;
