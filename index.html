@@ -740,7 +740,7 @@
         // KONFIGURASI APLIKASI
         const GAS_URL = "https://script.google.com/macros/s/AKfycbwZmmuV66CMNituM2nZfoVFHnVJNKO-2_urqmHGKUR1u4xC4ZEEta__a38SUrdBb-542A/exec";
 
-        const availableSatuanOptions = ['PCS', 'PACK', 'BOX', 'CTN', 'KG', 'GRAM', 'BTL', 'PAIL', 'BALL', 'UNIT', 'Derigen', 'CAN'];
+        const availableSatuanOptions = ['PCS', 'PACK', 'BOX', 'CTN', 'KG', 'GRAM', 'BTL', 'PAIL', 'DRUM', 'UNIT'];
         
         let googleScriptUrl = GAS_URL;
         let currentUser = null;
@@ -1534,9 +1534,40 @@
 
             p.items = items;
 
+            const isSusulanOrder = p.id.includes('-SUSULAN') || (p.catatan && p.catatan.includes('SPB Susulan dari '));
+            let parentOrderToSync = null;
+
             if (!buatSusulan) {
+                if (isSusulanOrder) {
+                    // Jika Draft Susulan di-Finish (Tanpa Susulan), batalkan sisa tagihannya
+                    // dan sesuaikan Qty Pesan pada SPB induk agar sama dengan Qty Kirim (100% terpenuhi)
+                    const matchParent = (p.catatan || '').match(/SPB Susulan dari\s+([^\s,]+)/i);
+                    const parentId = matchParent ? matchParent[1].trim() : null;
+                    if (parentId) {
+                        const parentOrder = dataPesanan.find(x => x.id === parentId);
+                        if (parentOrder && Array.isArray(parentOrder.items)) {
+                            parentOrder.items.forEach(pItem => {
+                                const qKirim = pItem.qtyKirim !== undefined ? Number(pItem.qtyKirim) : Number(pItem.qty);
+                                pItem.qty = qKirim;
+                            });
+                            parentOrderToSync = parentOrder;
+                        }
+                    }
+                    // Tandai item pada Draft Susulan ini menjadi 0 agar tidak terhitung ganda di Report Rekap
+                    p.items.forEach(item => {
+                        item.qty = 0;
+                        item.qtyKirim = 0;
+                    });
+                    p.catatan = `${p.catatan || ''} (Dibatalkan / Finish Tanpa Susulan)`.trim();
+                } else if (!isDraft) {
+                    // Jika SPB biasa (non-draft) diklik Finish (Tanpa Susulan), samakan Qty Pesan dengan Qty Kirim
+                    p.items.forEach(item => {
+                        const qKirim = item.qtyKirim !== undefined ? Number(item.qtyKirim) : Number(item.qty);
+                        item.qty = qKirim;
+                    });
+                }
                 p.status = 'Selesai';
-                showNotif(`Pesanan ${p.id} berhasil dikunci & diselesaikan (Tanpa SPB Susulan).`);
+                showNotif(`Pesanan ${p.id} berhasil dikunci & diselesaikan (Tanpa SPB Susulan). Report disesuaikan ke 100%.`);
             } else {
                 if (isDraft) {
                     p.status = 'Draft';
@@ -1570,6 +1601,12 @@
                         method: 'POST',
                         body: JSON.stringify({ action: 'simpanPesanan', orderData: p })
                     });
+                    if (parentOrderToSync) {
+                        await fetch(googleScriptUrl, {
+                            method: 'POST',
+                            body: JSON.stringify({ action: 'simpanPesanan', orderData: parentOrderToSync })
+                        });
+                    }
                     if (backorder) {
                         await fetch(googleScriptUrl, {
                             method: 'POST',
@@ -1579,7 +1616,7 @@
                 } catch (err) { console.error(err); }
             }
 
-            if (isDraft) {
+            if (isDraft && buatSusulan) {
                 showNotif(`Draft pesanan ${p.id} berhasil diperbarui! Siap dikirim ke Riwayat Pesanan.`);
             } else if (buatSusulan && unfulfilledItems.length === 0) {
                 showNotif(`Pesanan ${p.id} berhasil diperbarui!`);
@@ -1629,6 +1666,35 @@
             const p = dataPesanan.find(x => x.id === id);
             if (!p) return;
 
+            const isDraft = p.status === 'Draft';
+            const isSusulanOrder = p.id.includes('-SUSULAN') || (p.catatan && p.catatan.includes('SPB Susulan dari '));
+            let parentOrderToSync = null;
+
+            if (isSusulanOrder) {
+                const matchParent = (p.catatan || '').match(/SPB Susulan dari\s+([^\s,]+)/i);
+                const parentId = matchParent ? matchParent[1].trim() : null;
+                if (parentId) {
+                    const parentOrder = dataPesanan.find(x => x.id === parentId);
+                    if (parentOrder && Array.isArray(parentOrder.items)) {
+                        parentOrder.items.forEach(pItem => {
+                            const qKirim = pItem.qtyKirim !== undefined ? Number(pItem.qtyKirim) : Number(pItem.qty);
+                            pItem.qty = qKirim;
+                        });
+                        parentOrderToSync = parentOrder;
+                    }
+                }
+                (p.items || []).forEach(item => {
+                    item.qty = 0;
+                    item.qtyKirim = 0;
+                });
+                p.catatan = `${p.catatan || ''} (Dibatalkan / Finish Tanpa Susulan)`.trim();
+            } else if (!isDraft) {
+                (p.items || []).forEach(item => {
+                    const qKirim = item.qtyKirim !== undefined ? Number(item.qtyKirim) : Number(item.qty);
+                    item.qty = qKirim;
+                });
+            }
+
             p.status = 'Selesai';
 
             if (googleScriptUrl) {
@@ -1637,10 +1703,16 @@
                         method: 'POST',
                         body: JSON.stringify({ action: 'simpanPesanan', orderData: p })
                     });
+                    if (parentOrderToSync) {
+                        await fetch(googleScriptUrl, {
+                            method: 'POST',
+                            body: JSON.stringify({ action: 'simpanPesanan', orderData: parentOrderToSync })
+                        });
+                    }
                 } catch (err) { console.error(err); }
             }
 
-            showNotif(`SPB / SPB Susulan (${p.id}) berhasil diselesaikan & terkunci!`);
+            showNotif(`SPB / SPB Susulan (${p.id}) berhasil diselesaikan & terkunci! Report disesuaikan ke 100%.`);
             renderDraftRecentList();
             renderRiwayat();
             renderReport();
@@ -1768,6 +1840,11 @@
 
                     if (!matchBarang) return;
 
+                    const qPesan = Number(item.qty) || 0;
+                    const qKirim = item.qtyKirim !== undefined ? Number(item.qtyKirim) : qPesan;
+
+                    if (qPesan === 0 && qKirim === 0) return;
+
                     const key = item.sku || item.nama;
                     if (!summaryMap[key]) {
                         summaryMap[key] = {
@@ -1779,9 +1856,6 @@
                             outlets: {}
                         };
                     }
-
-                    const qPesan = Number(item.qty) || 0;
-                    const qKirim = item.qtyKirim !== undefined ? Number(item.qtyKirim) : qPesan;
 
                     summaryMap[key].totalPesan += qPesan;
                     summaryMap[key].totalKirim += qKirim;
